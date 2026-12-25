@@ -1,0 +1,529 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>JR Train Simulator — 東京〜品川〜新横浜</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  html,body { width:100%; height:100%; overflow:hidden; background:#0b1220; font-family:"Hiragino Kaku Gothic ProN","Noto Sans JP",sans-serif; }
+  #scene { position:fixed; inset:0; }
+  .hud { position:fixed; color:#eaf2ff; text-shadow:0 1px 4px rgba(0,0,0,.7); z-index:10; pointer-events:none; }
+  #topbar { top:0; left:0; right:0; display:flex; justify-content:space-between; padding:14px 20px;
+    background:linear-gradient(180deg,rgba(5,12,28,.75),transparent); }
+  #route { font-size:20px; font-weight:700; letter-spacing:.08em; }
+  #route small { display:block; font-size:12px; font-weight:400; opacity:.85; margin-top:2px; }
+  #score { text-align:right; font-size:14px; }
+  #score b { font-size:24px; }
+  #dash { left:50%; transform:translateX(-50%); bottom:18px; display:flex; gap:14px; align-items:stretch; }
+  .panel { background:rgba(8,16,34,.78); border:1px solid rgba(140,180,255,.35); border-radius:14px;
+    padding:12px 18px; min-width:128px; text-align:center; backdrop-filter:blur(4px); }
+  .panel .label { font-size:11px; letter-spacing:.2em; opacity:.8; }
+  .panel .value { font-size:40px; font-weight:800; line-height:1.1; font-variant-numeric:tabular-nums; }
+  .panel .unit { font-size:13px; opacity:.85; }
+  #limitPanel.over .value { color:#ff5d5d; }
+  #notchPanel .value { font-size:30px; padding-top:6px; }
+  #msg { left:50%; transform:translateX(-50%); bottom:150px; font-size:19px; font-weight:700;
+    background:rgba(8,16,34,.65); padding:8px 22px; border-radius:999px; white-space:nowrap; }
+  #next { right:20px; top:96px; text-align:right; font-size:15px; line-height:1.7;
+    background:rgba(8,16,34,.6); padding:10px 16px; border-radius:12px; }
+  #next b { font-size:22px; }
+  #progress { left:50%; transform:translateX(-50%); bottom:132px; width:min(640px,80vw); height:6px;
+    background:rgba(255,255,255,.22); border-radius:3px; }
+  #progressFill { height:100%; width:0%; background:#4da3ff; border-radius:3px; }
+  .stationDot { position:absolute; top:-4px; width:14px; height:14px; border-radius:50%;
+    background:#fff; border:3px solid #4da3ff; transform:translateX(-50%); }
+  #help { left:20px; bottom:18px; font-size:12.5px; line-height:1.9; background:rgba(8,16,34,.6);
+    padding:10px 14px; border-radius:12px; }
+  kbd { background:#22365e; border:1px solid #4a6aa8; border-bottom-width:3px; border-radius:5px;
+    padding:0 6px; font-family:inherit; font-size:12px; }
+  #start { position:fixed; inset:0; z-index:20; display:flex; flex-direction:column; align-items:center;
+    justify-content:center; gap:18px; background:radial-gradient(ellipse at 50% 35%,rgba(20,50,110,.55),rgba(4,10,24,.88));
+    color:#fff; text-align:center; cursor:pointer; }
+  #start h1 { font-size:44px; letter-spacing:.06em; }
+  #start h1 span { color:#6db3ff; }
+  #start p { font-size:16px; line-height:2; opacity:.92; }
+  #start .go { font-size:19px; font-weight:700; border:2px solid #6db3ff; border-radius:999px; padding:12px 42px; }
+</style>
+<script type="importmap">
+{ "imports": { "three": "https://unpkg.com/three@0.160.0/build/three.module.js" } }
+</script>
+</head>
+<body>
+<div id="scene"></div>
+
+<div class="hud" id="topbar">
+  <div id="route">東京 → 品川 → 新横浜<small>東海道新幹線 のぞみ号（距離はゲーム用に圧縮）</small></div>
+  <div id="score">SCORE<br><b id="scoreVal">1000</b></div>
+</div>
+<div class="hud" id="next">次駅 <b id="nextName">品川</b><br>あと <b id="nextDist">--</b> m</div>
+<div class="hud" id="msg">出発進行！</div>
+<div class="hud" id="progress"><div id="progressFill"></div></div>
+<div class="hud" id="dash">
+  <div class="panel"><div class="label">SPEED</div><div class="value" id="speedVal">0</div><div class="unit">km/h</div></div>
+  <div class="panel" id="limitPanel"><div class="label">ATC 制限</div><div class="value" id="limitVal">70</div><div class="unit">km/h</div></div>
+  <div class="panel" id="notchPanel"><div class="label">マスコン</div><div class="value" id="notchVal">N</div><div class="unit" id="notchSub">惰行</div></div>
+</div>
+<div class="hud" id="help">
+  <kbd>↑</kbd><kbd>W</kbd> 力行を上げる／ブレーキを緩める<br>
+  <kbd>↓</kbd><kbd>S</kbd> ブレーキを強める／力行を下げる<br>
+  <kbd>Space</kbd> 非常ブレーキ　<kbd>C</kbd> カメラ切替<br>
+  <kbd>H</kbd> 警笛　<kbd>Enter</kbd> ドア開閉（停車中）<br>
+  <kbd>R</kbd> 最初から
+</div>
+
+<div id="start">
+  <h1>JR <span>Train Simulator</span></h1>
+  <p>東京〜品川〜新横浜を運転しよう。<br>
+  マスコンとブレーキを操り、制限速度を守って、停止位置ぴったりに止めよう。</p>
+  <div class="go">クリックして出発</div>
+</div>
+
+<script type="module">
+import * as THREE from 'three';
+
+// ---------- 路線データ（距離はゲーム用に圧縮） ----------
+const ROUTE_LENGTH = 9000; // m
+const STATIONS = [
+  { name: '東京',   s: 0,    stop: false },
+  { name: '品川',   s: 2400, stop: true  },
+  { name: '新横浜', s: 9000, stop: true  },
+];
+// 区間制限速度 [開始位置m, 制限km/h]
+const LIMITS = [
+  [0, 70], [500, 110], [1200, 160], [1800, 110], [2150, 70],   // 東京〜品川（接近で減速）
+  [2400, 70], [3000, 160], [3800, 240], [5200, 285], [7000, 240],
+  [8000, 160], [8600, 110], [8850, 70], [9000, 0],              // 品川〜新横浜
+];
+function limitAt(s) {
+  let lim = LIMITS[0][1];
+  for (const [pos, v] of LIMITS) if (s >= pos) lim = v;
+  return lim;
+}
+
+// ---------- 状態 ----------
+const state = {
+  s: 0,            // 走行距離 m
+  v: 0,            // 速度 m/s
+  notch: 0,        // -8..-1 ブレーキ, 0 惰行, 1..5 力行
+  emergency: false,
+  camera: 0,       // 0 運転席 / 1 車外後方 / 2 車外側面
+  score: 1000,
+  started: false,
+  finished: false,
+  doorsOpen: false,
+  stoppedAt: {},   // 駅名 -> 停車誤差m
+  overspeedTime: 0,
+  msgTimer: 0,
+};
+const POWER_ACCEL = [0, 0.35, 0.55, 0.75, 0.95, 1.15];       // m/s^2
+const BRAKE_DECEL = [0, 0.25, 0.45, 0.65, 0.85, 1.05, 1.25, 1.45, 1.8];
+
+// ---------- Three.js セットアップ ----------
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+document.getElementById('scene').appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x9fc7ee);
+scene.fog = new THREE.Fog(0x9fc7ee, 120, 900);
+const camera = new THREE.PerspectiveCamera(68, innerWidth / innerHeight, 0.1, 2000);
+
+scene.add(new THREE.HemisphereLight(0xcfe6ff, 0x5a6a55, 1.05));
+const sun = new THREE.DirectionalLight(0xfff2dd, 1.6);
+sun.position.set(60, 120, 40);
+scene.add(sun);
+
+// 緩いカーブ（見た目用）
+const curveX = (s) => Math.sin(s * 0.00045) * 26;
+
+// ---------- 地面・高架・線路 ----------
+const ground = new THREE.Mesh(
+  new THREE.PlaneGeometry(600, 1600),
+  new THREE.MeshLambertMaterial({ color: 0x7d8b74 })
+);
+ground.rotation.x = -Math.PI / 2;
+ground.position.y = -9;
+scene.add(ground);
+
+const viaductMat = new THREE.MeshLambertMaterial({ color: 0xb9bec6 });
+const railMat = new THREE.MeshStandardMaterial({ color: 0xd7dde6, metalness: 0.85, roughness: 0.3 });
+const sleeperMat = new THREE.MeshLambertMaterial({ color: 0x6b6259 });
+const poleMat = new THREE.MeshLambertMaterial({ color: 0x8a939e });
+
+// 繰り返しセグメント（25mごと）をリサイクルして無限に続くように見せる
+const SEG = 25, NSEG = 48;
+const segments = [];
+for (let i = 0; i < NSEG; i++) {
+  const g = new THREE.Group();
+  const deck = new THREE.Mesh(new THREE.BoxGeometry(11, 1.2, SEG), viaductMat);
+  deck.position.y = -0.9;
+  g.add(deck);
+  for (const side of [-4.6, 4.6]) { // 防音壁
+    const wall = new THREE.Mesh(new THREE.BoxGeometry(0.25, 1.6, SEG),
+      new THREE.MeshLambertMaterial({ color: 0xa7c4d8, transparent: true, opacity: 0.55 }));
+    wall.position.set(side, 0.6, 0);
+    g.add(wall);
+  }
+  for (const rx of [-0.72, 0.72, -3.4 - 0.72, -3.4 + 0.72, 3.4 - 0.72, 3.4 + 0.72]) {
+    const rail = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.16, SEG), railMat);
+    rail.position.set(rx, 0.05, 0);
+    g.add(rail);
+  }
+  for (let j = 0; j < 8; j++) {
+    const sl = new THREE.Mesh(new THREE.BoxGeometry(9.6, 0.1, 0.5), sleeperMat);
+    sl.position.set(0, -0.12, -SEG / 2 + j * (SEG / 8));
+    g.add(sl);
+  }
+  if (i % 2 === 0) { // 架線柱
+    for (const side of [-5.4, 5.4]) {
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 7.5), poleMat);
+      pole.position.set(side, 3.4, 0);
+      g.add(pole);
+    }
+    const beam = new THREE.Mesh(new THREE.BoxGeometry(11.4, 0.22, 0.22), poleMat);
+    beam.position.y = 6.9;
+    g.add(beam);
+  }
+  scene.add(g);
+  segments.push(g);
+}
+
+// ---------- ビル群（都市部） ----------
+const buildings = [];
+const buildingColors = [0xc8cfd8, 0xb6c2d4, 0xd8d2c4, 0xaebfd2, 0xc4b8a8, 0x9fb4c8];
+for (let i = 0; i < 90; i++) {
+  const h = 12 + Math.random() * 55;
+  const w = 10 + Math.random() * 18;
+  const b = new THREE.Mesh(
+    new THREE.BoxGeometry(w, h, w),
+    new THREE.MeshLambertMaterial({ color: buildingColors[i % buildingColors.length] })
+  );
+  const side = i % 2 === 0 ? -1 : 1;
+  b.userData = { offset: Math.random() * 1400, x: side * (22 + Math.random() * 70), h };
+  scene.add(b);
+  buildings.push(b);
+}
+
+// ---------- 駅ホーム ----------
+function makeStation(name) {
+  const g = new THREE.Group();
+  const platMat = new THREE.MeshLambertMaterial({ color: 0xd9d9d9 });
+  for (const side of [-3.4, 3.4]) {
+    const plat = new THREE.Mesh(new THREE.BoxGeometry(3.4, 1.25, 220), platMat);
+    plat.position.set(side + (side < 0 ? -2.4 : 2.4), 0.35, 0);
+    g.add(plat);
+    const roof = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.25, 220),
+      new THREE.MeshLambertMaterial({ color: 0x5d7ea6 }));
+    roof.position.set(plat.position.x, 6.2, 0);
+    g.add(roof);
+    for (let j = -4; j <= 4; j++) {
+      const col = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 5.2), poleMat);
+      col.position.set(plat.position.x, 3.6, j * 24);
+      g.add(col);
+    }
+  }
+  // 駅名標（Canvasテクスチャ）
+  const cv = document.createElement('canvas');
+  cv.width = 512; cv.height = 128;
+  const ctx = cv.getContext('2d');
+  ctx.fillStyle = '#10325e'; ctx.fillRect(0, 0, 512, 128);
+  ctx.fillStyle = '#fff'; ctx.font = 'bold 64px sans-serif';
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText(name, 256, 66);
+  const sign = new THREE.Mesh(
+    new THREE.BoxGeometry(7, 1.75, 0.2),
+    new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(cv) })
+  );
+  sign.position.set(0, 5.4, 0);
+  g.add(sign);
+  // 停止位置目標（黄色い標識）
+  const target = new THREE.Mesh(new THREE.BoxGeometry(0.5, 1.6, 0.15),
+    new THREE.MeshBasicMaterial({ color: 0xffd23f }));
+  target.position.set(2.1, 1.4, 0);
+  g.add(target);
+  scene.add(g);
+  return g;
+}
+const stationMeshes = STATIONS.map((st) => ({ ...st, mesh: makeStation(st.name) }));
+
+// ---------- 自車両（N700系風・自作ローポリ） ----------
+const train = new THREE.Group();
+{
+  const white = new THREE.MeshStandardMaterial({ color: 0xf4f6f8, roughness: 0.35, metalness: 0.1 });
+  const blue = new THREE.MeshStandardMaterial({ color: 0x1c4e9e, roughness: 0.4 });
+  const dark = new THREE.MeshStandardMaterial({ color: 0x14181f, roughness: 0.2, metalness: 0.4 });
+  const body = new THREE.Mesh(new THREE.BoxGeometry(3.36, 3.1, 26), white);
+  body.position.y = 2.15;
+  train.add(body);
+  const stripe = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.5, 26), blue);
+  stripe.position.y = 1.35;
+  train.add(stripe);
+  const windows = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.85, 24), dark);
+  windows.position.y = 2.75;
+  train.add(windows);
+  // ロングノーズ（先頭・進行方向は -Z）
+  const nose = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 1.62, 11, 20), white);
+  nose.rotation.x = -Math.PI / 2 - 0.10;
+  nose.scale.y = 1; nose.scale.x = 1.04;
+  nose.position.set(0, 1.85, -18);
+  train.add(nose);
+  const noseStripe = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 1.64, 10.6, 20, 1, true, Math.PI * 0.72, Math.PI * 0.56), blue);
+  noseStripe.rotation.x = -Math.PI / 2 - 0.10;
+  noseStripe.position.copy(nose.position);
+  train.add(noseStripe);
+  const windshield = new THREE.Mesh(new THREE.BoxGeometry(2.5, 0.95, 0.3), dark);
+  windshield.position.set(0, 3.05, -13.1);
+  windshield.rotation.x = 0.35;
+  train.add(windshield);
+  const roof = new THREE.Mesh(new THREE.BoxGeometry(2.9, 0.35, 24),
+    new THREE.MeshStandardMaterial({ color: 0xdfe5ec, roughness: 0.5 }));
+  roof.position.y = 3.85;
+  train.add(roof);
+}
+scene.add(train);
+
+// 運転台（運転席視点で見える簡易コックピット）
+const cab = new THREE.Group();
+{
+  const dashMat = new THREE.MeshStandardMaterial({ color: 0x232a35, roughness: 0.7 });
+  const dash = new THREE.Mesh(new THREE.BoxGeometry(3.1, 0.9, 0.8), dashMat);
+  dash.position.set(0, 2.35, -12.4);
+  cab.add(dash);
+  for (const px of [-1.55, 1.55]) {
+    const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.22, 2.6, 0.22), dashMat);
+    pillar.position.set(px, 3.1, -12.6);
+    pillar.rotation.x = 0.18;
+    cab.add(pillar);
+  }
+}
+scene.add(cab);
+
+// ---------- 音（Web Audio生成） ----------
+let audio = null;
+function initAudio() {
+  if (audio) return;
+  const ctx = new (window.AudioContext || window.webkitAudioContext)();
+  const noiseBuf = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
+  const data = noiseBuf.getChannelData(0);
+  for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+  const noise = ctx.createBufferSource();
+  noise.buffer = noiseBuf; noise.loop = true;
+  const filter = ctx.createBiquadFilter();
+  filter.type = 'lowpass'; filter.frequency.value = 400;
+  const gain = ctx.createGain(); gain.gain.value = 0;
+  noise.connect(filter).connect(gain).connect(ctx.destination);
+  noise.start();
+  audio = { ctx, filter, gain };
+}
+function horn() {
+  if (!audio) return;
+  const { ctx } = audio;
+  for (const f of [370, 466]) {
+    const o = ctx.createOscillator(); o.type = 'sawtooth'; o.frequency.value = f;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, ctx.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.12, ctx.currentTime + 0.06);
+    g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.9);
+    o.connect(g).connect(ctx.destination);
+    o.start(); o.stop(ctx.currentTime + 1);
+  }
+}
+function chime() {
+  if (!audio) return;
+  const { ctx } = audio;
+  [880, 659].forEach((f, i) => {
+    const o = ctx.createOscillator(); o.type = 'sine'; o.frequency.value = f;
+    const g = ctx.createGain();
+    const t = ctx.currentTime + i * 0.28;
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.15, t + 0.03);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.6);
+    o.connect(g).connect(ctx.destination);
+    o.start(t); o.stop(t + 0.7);
+  });
+}
+
+// ---------- HUD ----------
+const $ = (id) => document.getElementById(id);
+const progress = $('progress');
+for (const st of STATIONS) {
+  const dot = document.createElement('div');
+  dot.className = 'stationDot';
+  dot.style.left = (st.s / ROUTE_LENGTH * 100) + '%';
+  progress.appendChild(dot);
+}
+function showMsg(text, sec = 4) {
+  $('msg').textContent = text;
+  state.msgTimer = sec;
+}
+function notchLabel() {
+  if (state.emergency) return ['非常', '非常ブレーキ'];
+  if (state.notch > 0) return ['P' + state.notch, '力行'];
+  if (state.notch < 0) return ['B' + (-state.notch), 'ブレーキ'];
+  return ['N', '惰行'];
+}
+function nextStation() {
+  return STATIONS.find((st) => st.stop && !(st.name in state.stoppedAt) && st.s > state.s - 60)
+      || STATIONS[STATIONS.length - 1];
+}
+
+// ---------- 入力 ----------
+function leverUp() {   // 力行を上げる／ブレーキを緩める
+  if (state.doorsOpen || state.finished) return;
+  state.emergency = false;
+  state.notch = Math.min(5, state.notch + 1);
+}
+function leverDown() { // ブレーキを強める／力行を下げる
+  if (state.finished) return;
+  state.notch = Math.max(-8, state.notch - 1);
+}
+addEventListener('keydown', (e) => {
+  if (!state.started) return;
+  if (e.code === 'ArrowUp' || e.code === 'KeyW') { leverUp(); e.preventDefault(); }
+  else if (e.code === 'ArrowDown' || e.code === 'KeyS') { leverDown(); e.preventDefault(); }
+  else if (e.code === 'Space') { state.emergency = true; state.notch = -8; e.preventDefault(); }
+  else if (e.code === 'KeyC') { state.camera = (state.camera + 1) % 3; }
+  else if (e.code === 'KeyH') { horn(); }
+  else if (e.code === 'KeyR') { location.reload(); }
+  else if (e.code === 'Enter') { toggleDoors(); }
+});
+function toggleDoors() {
+  if (state.v > 0.05) { showMsg('走行中はドアを開けられません'); return; }
+  const st = STATIONS.find((x) => x.stop && Math.abs(x.s - state.s) < 120 && !(x.name in state.stoppedAt));
+  if (!state.doorsOpen) {
+    if (!st) { showMsg('ここは駅ではありません'); return; }
+    state.doorsOpen = true;
+    chime();
+    const err = state.s - st.s;
+    state.stoppedAt[st.name] = err;
+    const abs = Math.abs(err);
+    const pts = abs <= 1 ? 300 : abs <= 3 ? 220 : abs <= 8 ? 140 : abs <= 20 ? 60 : 0;
+    state.score += pts;
+    showMsg(`${st.name}到着！ 停止誤差 ${err >= 0 ? '+' : ''}${err.toFixed(1)}m（+${pts}点）Enterでドアを閉めて出発`, 8);
+    if (st.name === '新横浜') finish();
+  } else {
+    state.doorsOpen = false;
+    chime();
+    showMsg('ドア閉。出発進行！', 4);
+  }
+}
+function finish() {
+  state.finished = true;
+  showMsg(`新横浜到着！ 最終スコア ${state.score}点　Rキーでもう一度`, 999);
+}
+$('start').addEventListener('click', () => {
+  $('start').style.display = 'none';
+  state.started = true;
+  initAudio();
+  showMsg('東京出発。↑キーで力行を上げよう', 6);
+});
+
+// ---------- メインループ ----------
+const clock = new THREE.Clock();
+function animate() {
+  requestAnimationFrame(animate);
+  const dt = Math.min(clock.getDelta(), 0.05);
+
+  if (state.started && !state.finished) {
+    // 物理
+    let a = 0;
+    if (state.emergency) a = -BRAKE_DECEL[8];
+    else if (state.notch > 0) a = POWER_ACCEL[state.notch] * Math.max(0, 1 - state.v / 92);
+    else if (state.notch < 0) a = -BRAKE_DECEL[-state.notch];
+    a -= state.v * 0.0016; // 走行抵抗
+    if (state.doorsOpen) a = Math.min(a, 0);
+    state.v = Math.max(0, state.v + a * dt);
+    if (state.v < 0.02 && a <= 0) state.v = 0;
+    state.s += state.v * dt;
+
+    // 制限速度超過チェック
+    const kmh = state.v * 3.6;
+    const lim = limitAt(state.s);
+    if (kmh > lim + 3 && lim > 0) {
+      state.overspeedTime += dt;
+      if (state.overspeedTime > 1) {
+        state.score -= 5;
+        state.overspeedTime = 0;
+        showMsg(`制限速度超過！ ${Math.round(kmh)}km/h（制限${lim}）-5点`, 2.5);
+      }
+    } else state.overspeedTime = 0;
+
+    // 終端を過ぎたら強制停止
+    if (state.s > ROUTE_LENGTH + 200) { state.v = 0; state.s = ROUTE_LENGTH + 200; }
+  }
+
+  // ワールド配置（列車は原点固定、世界を動かす）
+  const s = state.s;
+  const baseSeg = Math.floor(s / SEG);
+  segments.forEach((g, i) => {
+    const segS = (baseSeg + i - 4) * SEG;
+    g.position.set(curveX(segS) - curveX(s), 0, -(segS - s) - SEG / 2);
+    g.rotation.y = Math.atan2(curveX(segS + SEG) - curveX(segS), SEG) * 0.9;
+  });
+  buildings.forEach((b) => {
+    const span = 1400;
+    let rel = ((b.userData.offset - s) % span + span) % span; // 0..span 前方
+    b.position.set(b.userData.x + curveX(s + rel) - curveX(s), b.userData.h / 2 - 9, -rel + 80);
+  });
+  ground.position.z = -400;
+  stationMeshes.forEach((st) => {
+    st.mesh.position.set(curveX(st.s) - curveX(s), 0, -(st.s - s));
+    st.mesh.visible = Math.abs(st.s - s) < 1000;
+  });
+
+  // カメラ
+  const shake = Math.min(state.v / 80, 1) * 0.035;
+  const sx = (Math.random() - 0.5) * shake, sy = (Math.random() - 0.5) * shake;
+  cab.visible = state.camera === 0;
+  train.visible = state.camera !== 0;
+  if (state.camera === 0) {
+    camera.position.set(sx, 3.35 + sy, -11.2);
+    camera.lookAt(curveX(s + 120) - curveX(s), 2.2, -140);
+  } else if (state.camera === 1) {
+    camera.position.set(7.5, 5.5, 26);
+    camera.lookAt(0, 2, -30);
+  } else {
+    camera.position.set(20, 4.2, -6);
+    camera.lookAt(0, 2, -6);
+  }
+
+  // 音
+  if (audio) {
+    const kmh = state.v * 3.6;
+    audio.gain.gain.value = Math.min(0.16, kmh / 285 * 0.16);
+    audio.filter.frequency.value = 300 + kmh * 6;
+  }
+
+  // HUD更新
+  const kmh = state.v * 3.6;
+  const lim = limitAt(state.s);
+  $('speedVal').textContent = Math.round(kmh);
+  $('limitVal').textContent = lim;
+  $('limitPanel').classList.toggle('over', kmh > lim + 3 && lim > 0);
+  const [nl, ns] = notchLabel();
+  $('notchVal').textContent = nl;
+  $('notchSub').textContent = ns;
+  $('scoreVal').textContent = state.score;
+  const ns2 = nextStation();
+  $('nextName').textContent = ns2.name;
+  $('nextDist').textContent = Math.max(0, Math.round(ns2.s - state.s));
+  $('progressFill').style.width = Math.min(100, state.s / ROUTE_LENGTH * 100) + '%';
+  if (state.msgTimer > 0) {
+    state.msgTimer -= dt;
+    if (state.msgTimer <= 0) $('msg').textContent = '';
+  }
+
+  renderer.render(scene, camera);
+}
+animate();
+
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+</script>
+</body>
+</html>
