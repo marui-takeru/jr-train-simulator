@@ -2,7 +2,7 @@
 <html lang="ja">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
 <title>JR Train Simulator — 東京〜品川〜新横浜</title>
 <style>
   * { margin:0; padding:0; box-sizing:border-box; }
@@ -44,6 +44,60 @@
   #start h1 span { color:#6db3ff; }
   #start p { font-size:16px; line-height:2; opacity:.92; }
   #start .go { font-size:19px; font-weight:700; border:2px solid #6db3ff; border-radius:999px; padding:12px 42px; }
+
+  /* ---------- スマホ用タッチボタン ---------- */
+  #touchControls { display:none; }
+  @media (pointer:coarse) {
+    #touchControls { position:fixed; left:0; right:0; bottom:0; z-index:15;
+      display:flex; justify-content:space-between; align-items:flex-end;
+      padding:10px 12px calc(10px + env(safe-area-inset-bottom));
+      pointer-events:none; touch-action:none; }
+    #help { display:none; }
+    .tc-group { display:flex; gap:10px; pointer-events:none; }
+    .tc-group.col { flex-direction:column; }
+    .tc-btn { pointer-events:auto; touch-action:none; user-select:none; -webkit-user-select:none;
+      -webkit-tap-highlight-color:transparent;
+      min-width:64px; min-height:64px; padding:8px 10px;
+      border-radius:16px; border:1.5px solid rgba(140,180,255,.55);
+      background:rgba(8,16,34,.72); color:#eaf2ff;
+      font-family:inherit; font-size:14px; font-weight:700; line-height:1.25;
+      backdrop-filter:blur(4px); cursor:pointer; }
+    .tc-btn small { display:block; font-size:10.5px; font-weight:400; opacity:.85; }
+    .tc-btn:active, .tc-btn.pressed { background:rgba(77,163,255,.75); transform:scale(.96); }
+    .tc-btn.lever { min-width:84px; min-height:72px; font-size:17px; }
+    .tc-btn.emergency { border-color:rgba(255,110,110,.8); color:#ffd7d7; }
+    .tc-btn.emergency:active, .tc-btn.emergency.pressed { background:rgba(200,40,40,.85); }
+    /* HUDをボタン分だけ上に逃がす */
+    #dash { bottom:calc(196px + env(safe-area-inset-bottom)); gap:8px; }
+    #progress { bottom:calc(300px + env(safe-area-inset-bottom)); }
+    #msg { bottom:calc(316px + env(safe-area-inset-bottom)); }
+  }
+
+  /* ---------- 狭い画面向けレスポンシブ ---------- */
+  @media (max-width:700px) {
+    #topbar { padding:10px 12px; }
+    #route { font-size:15px; }
+    #route small { font-size:10.5px; }
+    #score { font-size:11px; }
+    #score b { font-size:18px; }
+    #next { right:12px; top:74px; font-size:12.5px; padding:7px 11px; }
+    #next b { font-size:17px; }
+    .panel { min-width:82px; padding:8px 10px; border-radius:11px; }
+    .panel .value { font-size:27px; }
+    .panel .label { font-size:10px; }
+    .panel .unit { font-size:11px; }
+    #notchPanel .value { font-size:22px; padding-top:4px; }
+    #msg { font-size:14.5px; padding:7px 16px; max-width:94vw; white-space:normal; text-align:center; }
+    #start h1 { font-size:30px; }
+    #start p { font-size:14px; padding:0 18px; }
+    #start .go { font-size:17px; padding:12px 34px; }
+  }
+  @media (max-width:700px) and (pointer:fine) {
+    #dash { bottom:12px; }
+    #progress { bottom:116px; }
+    #msg { bottom:132px; }
+    #help { display:none; }
+  }
 </style>
 <script type="importmap">
 { "imports": { "three": "https://unpkg.com/three@0.160.0/build/three.module.js" } }
@@ -72,11 +126,24 @@
   <kbd>R</kbd> 最初から
 </div>
 
+<div id="touchControls">
+  <div class="tc-group col">
+    <button class="tc-btn" id="tcCamera" type="button">カメラ<small>視点切替</small></button>
+    <button class="tc-btn" id="tcHorn" type="button">警笛<small>ホーン</small></button>
+    <button class="tc-btn" id="tcDoor" type="button">ドア<small>開閉・採点</small></button>
+  </div>
+  <div class="tc-group col">
+    <button class="tc-btn lever" id="tcUp" type="button">▲ 力行<small>上げる／緩める</small></button>
+    <button class="tc-btn lever" id="tcDown" type="button">▼ ブレーキ<small>強める／下げる</small></button>
+    <button class="tc-btn emergency" id="tcEmergency" type="button">非常<small>ブレーキ</small></button>
+  </div>
+</div>
+
 <div id="start">
   <h1>JR <span>Train Simulator</span></h1>
   <p>東京〜品川〜新横浜を運転しよう。<br>
   マスコンとブレーキを操り、制限速度を守って、停止位置ぴったりに止めよう。</p>
-  <div class="go">クリックして出発</div>
+  <div class="go">クリック／タップして出発</div>
 </div>
 
 <script type="module">
@@ -389,6 +456,53 @@ addEventListener('keydown', (e) => {
   else if (e.code === 'KeyR') { location.reload(); }
   else if (e.code === 'Enter') { toggleDoors(); }
 });
+// スマホ用タッチボタン（長押し連打対応）
+function bindTouchButton(id, action, repeat = false) {
+  const el = $(id);
+  let delayTimer = null, repeatTimer = null;
+  const stop = () => {
+    el.classList.remove('pressed');
+    clearTimeout(delayTimer); clearInterval(repeatTimer);
+    delayTimer = repeatTimer = null;
+  };
+  el.addEventListener('touchstart', (e) => {
+    e.preventDefault();
+    if (!state.started) return;
+    el.classList.add('pressed');
+    action();
+    if (repeat) {
+      delayTimer = setTimeout(() => {
+        repeatTimer = setInterval(action, 170);
+      }, 380);
+    }
+  }, { passive: false });
+  el.addEventListener('touchend', (e) => { e.preventDefault(); stop(); }, { passive: false });
+  el.addEventListener('touchcancel', stop);
+  // マウスでも押せるように（タッチ端末のPCモード等）
+  el.addEventListener('mousedown', (e) => {
+    e.preventDefault();
+    if (!state.started) return;
+    el.classList.add('pressed');
+    action();
+    if (repeat) {
+      delayTimer = setTimeout(() => { repeatTimer = setInterval(action, 170); }, 380);
+    }
+  });
+  el.addEventListener('mouseup', stop);
+  el.addEventListener('mouseleave', stop);
+  el.addEventListener('contextmenu', (e) => e.preventDefault());
+}
+bindTouchButton('tcUp', leverUp, true);
+bindTouchButton('tcDown', leverDown, true);
+bindTouchButton('tcEmergency', () => { state.emergency = true; state.notch = -8; });
+bindTouchButton('tcCamera', () => { state.camera = (state.camera + 1) % 3; });
+bindTouchButton('tcHorn', horn);
+bindTouchButton('tcDoor', toggleDoors);
+// 画面のスクロール・ピンチズーム防止（ゲーム中）
+document.addEventListener('touchmove', (e) => {
+  if (state.started) e.preventDefault();
+}, { passive: false });
+
 function toggleDoors() {
   if (state.v > 0.05) { showMsg('走行中はドアを開けられません'); return; }
   const st = STATIONS.find((x) => x.stop && Math.abs(x.s - state.s) < 120 && !(x.name in state.stoppedAt));
@@ -417,7 +531,7 @@ $('start').addEventListener('click', () => {
   $('start').style.display = 'none';
   state.started = true;
   initAudio();
-  showMsg('東京出発。↑キーで力行を上げよう', 6);
+  showMsg('東京出発。力行を上げよう（↑キー／▲ボタン）', 6);
 });
 
 // ---------- メインループ ----------
